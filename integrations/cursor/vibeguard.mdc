@@ -1,0 +1,12 @@
+---
+description: Apply VibeGuard Protocol checks when building, refactoring, or reviewing web applications.
+alwaysApply: true
+---
+
+# VibeGuard Protocol
+
+For web application tasks, read the project's installed VibeGuard `SKILL.md` (default: `vibeguard-protocol/SKILL.md` relative to the project root; adjust to the installed location). Use it as the source of truth for mode selection, severity labels, all seven categories, and the mandatory output report template.
+
+Before completing work, verify server-side access control, secrets and public environment variables, RLS/security rules, injection and request safety, dependency validity, webhooks, AI API safety, reliability, performance, mobile UX, accessibility, and SEO as applicable to the selected mode.
+
+Run `node vibeguard-protocol/scripts/quick-audit.mjs .` when the scanner exists at that location. Treat CRITICAL findings as release blockers; do not claim unverified checks passed. Apply only safe local fixes in fix-mode and report remaining manual steps.
