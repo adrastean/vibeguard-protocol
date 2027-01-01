@@ -1,57 +1,127 @@
 # VibeGuard Protocol
 
+[![MIT License](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![Skills CLI compatible](https://img.shields.io/badge/Skills%20CLI-compatible-brightgreen)](#quick-start)
+
 **VibeGuard Protocol** is an AI Agent Skill designed to prevent common security vulnerabilities, production bugs, and UX/mobile oversights when AI coding assistants build or modify web applications and websites.
 
-AI-generated apps often look great on the surface while leaving admin routes unprotected, secrets exposed, forms unsanitized, or mobile layouts broken. Drop this skill into your AI workflow to enforce a production-grade checklist automatically.
+AI-generated apps often look great on the surface while leaving admin routes unprotected, secrets exposed, forms unsanitized, or mobile layouts broken. Drop this skill into your AI workflow to enforce a production-readiness checklist.
+
+## Quick Start
+
+```bash
+npx skills add adrastean/vibeguard-protocol
+```
+
+Ask your agent to run a VibeGuard `quick-check`, `pre-launch-audit`, or `fix-mode`. The core instructions live in [SKILL.md](SKILL.md), including severity levels and a mandatory report format. See a [sample audit report](examples/sample-audit-report.md).
 
 ## What It Covers
 
-1. **Security & Access Control** — Env vars & `.gitignore` audits, server-side RBAC, IDOR checks, SQL/NoSQL injection prevention, XSS & CSRF protection, secure cookies, webhook signature verification, rate limiting, strict CORS, security headers, and upload limits.
-2. **API, Reliability & Error Handling** — Error boundaries, user-friendly error messages, failed request & timeout handling, duplicate submission prevention, loading/empty states, and API spending caps.
-3. **Performance, Database & Infrastructure** — Query optimization, DB indexing, pagination, caching, image/asset compression, error logging, uptime monitoring, concurrency testing, and backup/restore verification.
-4. **UI, Navigation & Core Pages** — Zero horizontal scroll, working buttons, clean navigation, clickable logo & contact info, custom 404, dynamic copyright year, zero mock data/placeholders, and legal/compliance pages.
-5. **Mobile Optimization** — Responsive menus, overflow fixes, 44x44px tap targets, thumb-reach CTAs, simplified forms, non-blocking modals, slow-connection optimization, and zero layout shift (CLS).
-6. **Accessibility (a11y)** — Keyboard navigation, visible focus states, semantic HTML, `alt` text, `aria-label`s, and contrast checks.
-7. **SEO & Metadata** — Favicons, unique page titles, meta descriptions, Open Graph tags, `robots.txt`, and `sitemap.xml`.
+The agent checklist contains **95 rules across seven categories**, including **51 security and access control checks**. The static scanner covers a smaller set of patterns. For example, checking whether a revoked user still receives live updates requires a separate test.
+
+For a focused review, ask your agent to run a pre-launch audit using synthetic accounts, verify that denied actions leave data unchanged, and report any checks that require deployment access.
+
+1. **Security & Access Control** - Env vars, server-side RBAC, IDOR, Supabase RLS and Firebase rules, injection, XSS, CSRF, SSRF, open redirects, secure cookies, webhook replay protection, dependency verification, CORS, security headers, upload limits, and AI API safety.
+2. **API, Reliability & Error Handling** - Error boundaries, user-friendly errors, failed requests, timeouts, duplicate submission prevention, loading/empty states, and API spending caps.
+3. **Performance, Database & Infrastructure** - Query optimization, indexing, pagination, caching, image/asset compression, error logging, monitoring, concurrency testing, and backup/restore verification.
+4. **UI, Navigation & Core Pages** - Overflow, working controls, clean navigation, clickable logo and contact info, custom 404, copyright year, placeholders, and legal/compliance pages.
+5. **Mobile Optimization** - Responsive menus, overflow, 44x44px tap target guidance, thumb-reach CTAs, simplified forms, accessible modals, slow-connection optimization, and layout shift.
+6. **Accessibility (a11y)** - Keyboard navigation, visible focus, semantic HTML, alt text, accessible names, and contrast.
+7. **SEO & Metadata** - Favicons, unique titles, meta descriptions, Open Graph, robots.txt, and sitemaps.
+
+## Execution Modes
+
+| Mode | Scope |
+| --- | --- |
+| `quick-check` | Critical security checks only; identify release blockers. |
+| `pre-launch-audit` | All seven categories; default for a production-readiness review. |
+| `fix-mode` | Audit all categories, apply safe local fixes, and report remaining manual work. |
+
+Every mode uses the report template in [SKILL.md](SKILL.md). Findings are labeled CRITICAL, HIGH, MEDIUM, or LOW.
+
+## Quick Audit Script
+
+Run the zero-dependency, read-only static scanner from this repository with Node.js 18 or newer:
+
+```bash
+node scripts/quick-audit.mjs .
+# Audit another project
+node scripts/quick-audit.mjs /path/to/project
+```
+
+Omit the target directory to scan the current working directory. The report groups possible unignored environment files, hardcoded secrets, unsafe HTML sinks, wildcard CORS, public environment secret identifiers, and missing image alt attributes by severity.
+
+- Exit code `1`: at least one potential CRITICAL finding; `0`: no CRITICAL findings. Invalid invocation returns `2`.
+- Scans common source/config file types and environment files, skipping Markdown and other prose/asset files, symlinks, the scanner itself, and `node_modules`, `.git`, `dist`, `build`, and `.next` directories.
+- Checks common root/nested .gitignore patterns and negation for .env and .env.local. It does not check Git's index/history, global ignore rules, or every edge case in Git ignore syntax; verify with Git directly.
+- Treats Stripe live publishable keys as LOW review findings rather than secret credentials and excludes common intentionally public environment identifiers. Generic key names, CORS, and HTML sinks require contextual review.
+- Never prints matched secret values. Expected secret values in env files are not treated as hardcoded source secrets; public variable names and ignore rules are still checked.
+
+This scanner uses heuristics, not a parser or a full security audit. Review findings and scan warnings; a clean report does not verify runtime authorization, RLS, deployment configuration, or vulnerabilities outside its checks.
+
+## References
+
+| Reference | Template |
+| --- | --- |
+| [Security headers](references/security-headers.md) | Baseline HTTP security headers |
+| [Next.js headers](references/nextjs-headers.md) | `next.config.ts` security headers |
+| [Express & Hono security](references/express-hono-security.md) | Headers, CORS, rate limiting, and raw-body webhook verification |
+| [Supabase RLS checklist](references/supabase-rls-checklist.md) | Owner-only SQL policies and verification checklist |
+| [Robots & sitemap](references/robots-and-sitemap.md) | `robots.txt` and `sitemap.xml` |
+| [AI API security](references/ai-api-security.md) | Server-side LLM proxy and usage controls |
+
+## Tool Integrations
+
+Install the skill or copy the repository into your global or project skills directory. When using a standalone rule/snippet, keep the VibeGuard files in the location it references (or update that path).
+
+- **Cursor / Windsurf:** Copy [vibeguard.mdc](integrations/cursor/vibeguard.mdc) into `.cursor/rules/` or reference the skill in your Windsurf rules.
+- **Claude Code:** Add the [CLAUDE.md snippet](integrations/claude-md-snippet.md) to your project instructions.
+- **Codex / AGENTS.md:** Add the [AGENTS.md snippet](integrations/agents-md-snippet.md) to your project instructions.
+- **GitHub Actions:** Copy the [example workflow](integrations/github-action.yml) to `.github/workflows/vibeguard.yml` and ensure `scripts/quick-audit.mjs` is available at the project root. The workflow fails when the scanner finds potential CRITICAL issues.
+
+For Claude Code / Gemini / generic agent skills, alternatively copy the skill folder to your tool's configured skills directory:
+
+```bash
+# Example: Claude Code global skill
+cp -r vibeguard-protocol ~/.claude/skills/vibeguard-protocol
+```
 
 ## Repository Structure
 
 ```text
 vibeguard-protocol/
-├── SKILL.md                        # Core AI skill instructions
-├── README.md                       # Documentation & installation guide
-├── LICENSE                         # MIT License
-├── CONTRIBUTING.md                 # Contribution guidelines
-├── .gitignore                      # Git ignore rules
-└── references/
-    └── security-headers.md         # Copy-paste HTTP security headers & robots.txt templates
+|-- .github/
+|   `-- ISSUE_TEMPLATE/
+|       `-- new-rule.md
+|-- .gitignore
+|-- CHANGELOG.md
+|-- CONTRIBUTING.md
+|-- LICENSE
+|-- README.md
+|-- SECURITY.md
+|-- SKILL.md
+|-- examples/
+|   `-- sample-audit-report.md
+|-- integrations/
+|   |-- cursor/
+|   |   `-- vibeguard.mdc
+|   |-- agents-md-snippet.md
+|   |-- claude-md-snippet.md
+|   `-- github-action.yml
+|-- references/
+|   |-- ai-api-security.md
+|   |-- express-hono-security.md
+|   |-- nextjs-headers.md
+|   |-- robots-and-sitemap.md
+|   |-- security-headers.md
+|   `-- supabase-rls-checklist.md
+`-- scripts/
+    `-- quick-audit.mjs
 ```
-
-## Installation
-
-### Using `skills` CLI
-```bash
-npx skills add adrastean/vibeguard-protocol
-```
-
-### Claude Code / Gemini / Generic Agent Skills
-Copy the `vibeguard-protocol` folder into your global or project skills directory:
-
-```bash
-# Global installation
-cp -r vibeguard-protocol ~/.claude/skills/vibeguard-protocol
-
-# Or project-level installation
-mkdir -p .skills && cp -r vibeguard-protocol .skills/vibeguard-protocol
-```
-
-### Cursor / Windsurf
-Reference `SKILL.md` in your `.cursor/rules/` or `.windsurfrules` file so the assistant applies the checklist before finalizing any web task.
 
 ## Contributing
 
-Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on proposing new security or production-readiness checks.
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on proposing security or production-readiness checks, [SECURITY.md](SECURITY.md) for reporting vulnerabilities, and [CHANGELOG.md](CHANGELOG.md) for release changes.
 
 ## License
 
-MIT License — see [LICENSE](LICENSE) for details.
+MIT License - see [LICENSE](LICENSE) for details.
