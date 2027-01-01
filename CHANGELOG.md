@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (planned v1.2.0)
+## v1.2.0
 
 - Expanded the working checklist to 95 rules with 30 additional security checks covering identity, tenant isolation, payments, file handling, AI tools, and deployment workflows.
 - Added an agent verification workflow for allowed and denied cases, side effects, and regression tests.
