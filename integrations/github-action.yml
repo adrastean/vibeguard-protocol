@@ -1,0 +1,22 @@
+# Copy to .github/workflows/vibeguard.yml in the target project.
+name: VibeGuard Quick Audit
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  quick-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run VibeGuard static audit
+        run: node scripts/quick-audit.mjs .
