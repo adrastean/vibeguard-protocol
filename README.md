@@ -52,9 +52,28 @@ Omit the target directory to scan the current working directory. The report grou
 
 - Exit code `1`: at least one potential CRITICAL finding; `0`: no CRITICAL findings. Invalid invocation returns `2`.
 - Scans common source/config file types and environment files, skipping Markdown and other prose/asset files, symlinks, the scanner itself, and `node_modules`, `.git`, `dist`, `build`, and `.next` directories.
-- Checks common root/nested .gitignore patterns and negation for .env and .env.local. It does not check Git's index/history, global ignore rules, or every edge case in Git ignore syntax; verify with Git directly.
+- Checks common root/nested `.gitignore` patterns and negation for real `.env` files, including `.env.production` and `.env.local`. Recognized templates ending in `.example`, `.sample`, `.template`, or `.dist` need not be ignored, but are scanned for literal secrets. The scanner does not check Git's index/history, global ignore rules, or every edge case in Git ignore syntax; verify with Git directly.
 - Treats Stripe live publishable keys as LOW review findings rather than secret credentials and excludes common intentionally public environment identifiers. Generic key names, CORS, and HTML sinks require contextual review.
-- Never prints matched secret values. Expected secret values in env files are not treated as hardcoded source secrets; public variable names and ignore rules are still checked.
+- Never prints matched secret values. Expected secret values in runtime env files are not treated as hardcoded source secrets; public variable names and ignore rules are still checked. Generic literal credentials in source/config files are checked in prefixed, snake_case, camelCase, and common typed declarations.
+
+For a verified false positive (such as a UI translation), add a reason on the same line after the literal assignment:
+
+```js
+const labels = { password: "Password" }; // vibeguard-ignore hardcoded-secret -- UI translation, not a credential
+```
+
+Use `#` instead of `//` in supported hash-comment config/script formats. Suppressed locations are listed in the report. This only suppresses the generic literal heuristic, not recognized token formats, public environment leaks, or other rules. Do not suppress actual credentials; review each reason. JSON does not support inline comments.
+
+### Regression tests
+
+Run the built-in Node.js test suite after changing the scanner:
+
+```bash
+node --test scripts/quick-audit.test.mjs
+node scripts/quick-audit.mjs .
+```
+
+The [repository CI workflow](.github/workflows/quick-audit.yml) runs both checks on pushes and pull requests. Tests construct synthetic fixtures in temporary directories and verify exit codes, finding locations, secret redaction, and that the scanner leaves input files unchanged.
 
 This scanner uses heuristics, not a parser or a full security audit. Review findings and scan warnings; a clean report does not verify runtime authorization, RLS, deployment configuration, or vulnerabilities outside its checks.
 
@@ -90,8 +109,10 @@ cp -r vibeguard-protocol ~/.claude/skills/vibeguard-protocol
 ```text
 vibeguard-protocol/
 |-- .github/
-|   `-- ISSUE_TEMPLATE/
-|       `-- new-rule.md
+|   |-- ISSUE_TEMPLATE/
+|   |   `-- new-rule.md
+|   `-- workflows/
+|       `-- quick-audit.yml
 |-- .gitignore
 |-- CHANGELOG.md
 |-- CONTRIBUTING.md
@@ -115,7 +136,8 @@ vibeguard-protocol/
 |   |-- security-headers.md
 |   `-- supabase-rls-checklist.md
 `-- scripts/
-    `-- quick-audit.mjs
+    |-- quick-audit.mjs
+    `-- quick-audit.test.mjs
 ```
 
 ## Contributing

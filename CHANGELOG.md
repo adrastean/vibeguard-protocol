@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.2.1
+
+- Fixed missed literal secrets in prefixed, snake_case, camelCase, and typed declarations, including static template literals and common unquoted config values.
+- Added reason-required inline suppression for verified generic false positives; recognized secret formats and other rules remain active.
+- Expanded environment checks to real `.env` variants, scanned environment templates for embedded credentials, and fixed mixed-case public environment names.
+- Fixed missed HTML sink assignments and common wildcard CORS header-object declarations; ignored commented-out image tags.
+- Added dependency-free regression tests and a GitHub Actions workflow that runs the tests and repository audit on pushes and pull requests.
+
 ## v1.2.0
 
 - Expanded the working checklist to 95 rules with 30 additional security checks covering identity, tenant isolation, payments, file handling, AI tools, and deployment workflows.
