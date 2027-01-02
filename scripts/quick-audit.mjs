@@ -13,6 +13,7 @@ const extensions = new Set([
 const severities = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
 const findings = [];
 const warnings = [];
+const suppressions = new Set();
 const seen = new Set();
 const script = fs.realpathSync(fileURLToPath(import.meta.url));
 let scanned = 0;
@@ -113,26 +114,81 @@ function isIgnored(file, rules) {
 }
 
 const secretPatterns = [
-  /\bsk-(?:proj-|svcacct-)?[a-zA-Z0-9_-]{16,}\b/g,
+  /\bsk-(?:proj-|svcacct-)?[a-zA-Z0-9_-]{16,}/g,
   /\b(?:sk_live_|sk_test_|rk_live_|rk_test_)[a-zA-Z0-9]{12,}\b/g,
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
-  /\b(?:gh[pousr]_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{30,})\b/g,
-  /\bxox[baprs]-[a-zA-Z0-9-]{16,}\b/g,
+  /\b(?:gh[pousr]_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{30,})/g,
+  /\bxox[baprs]-[a-zA-Z0-9-]{16,}/g,
   /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/g,
-  /\b(?:password|passwd|api[_-]?key|client[_-]?secret|access[_-]?token|secret[_-]?key)\b\s*["']?\s*[:=]\s*(['"])([^\r\n'"]+)\1/gi,
 ];
 
 function placeholder(value) {
-  return /^(?:\$\{[^}]+\}|<[^>]+>|\{\{[^}]+\}\}|(?:your|example|placeholder|replace[_ -]?me|insert)[_ -].*)$/i.test(value);
+  return /^(?:\$\{[^}]+\}|<[^>]+>|\{\{[^}]+\}\}|your[_ -](?:api[_ -]?key|password|secret|token)(?:[_ -]here)?|example|placeholder|replace[_ -]?me|insert[_ -](?:key|token|secret)[_ -]here)$/i.test(value);
 }
 
-function scanSecrets(text, relative) {
+function normalizedName(name) {
+  return name.replace(/([A-Z])([A-Z][a-z])/g, '$1_$2')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[-$]+/g, '_').toUpperCase();
+}
+
+function intentionalPublicName(name) {
+  return /^(?:SUPABASE_ANON_KEY|SUPABASE_PUBLISHABLE_KEY|STRIPE_PUBLISHABLE_KEY|FIREBASE_API_KEY)$/
+    .test(name.replace(/^(?:NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|PUBLIC_)/, ''));
+}
+
+function secretName(name) {
+  const normalized = normalizedName(name);
+  return !intentionalPublicName(normalized) &&
+    /(?:^|_)(?:PASSWORD|PASSWD|PWD|API_?KEY|CLIENT_?SECRET|ACCESS_?TOKEN|REFRESH_?TOKEN|AUTH_?TOKEN|SECRET_?KEY|PRIVATE_?KEY|SIGNING_?KEY|ACCESS_?KEY|ENCRYPTION_?KEY|SECRET|TOKEN|SERVICE_?ROLE_?KEY)$/.test(normalized);
+}
+
+// Only generic literal assignments can be suppressed. Require an inline
+// comment after the assignment and a reason; never suppress known token
+// formats or other audit rules. Report suppressed locations without values.
+function ignoreLiteral(text, match, relative) {
+  const line = lineAt(text, match.index);
+  const end = match.index + match[0].length;
+  const tail = text.slice(end).split(/\r?\n/, 1)[0];
+  const hashComment = /\.(?:py|rb|sh|ps1|ya?ml|toml|ini|conf|properties)$/i.test(relative) || /^\.env(?:\.|$)/.test(path.basename(relative));
+  const syntax = hashComment ? /^(?:\s*[,;}\])])*\s*#\s*vibeguard-ignore\s+hardcoded-secret\s+--\s+\S/ :
+    /^(?:\s*[,;}\])])*\s*\/\/\s*vibeguard-ignore\s+hardcoded-secret\s+--\s+\S/;
+  if (!syntax.test(tail)) return false;
+  suppressions.add(relative + ':' + line);
+  return true;
+}
+
+function scanLiteral(text, relative, match, name, value) {
+  if (!secretName(name) || !value.trim() || placeholder(value) ||
+      /^pk_(?:live|test)_[a-zA-Z0-9]{12,}$/.test(value)) return;
+  if (ignoreLiteral(text, match, relative)) return;
+  find('CRITICAL', 'Possible hardcoded secret', relative, lineAt(text, match.index),
+    'Verify, move secrets server-side, and rotate if exposed.');
+}
+
+function scanSecrets(text, relative, envTemplate = false) {
   for (const regex of secretPatterns) {
     for (const match of text.matchAll(regex)) {
-      const value = match[2] ?? match[0];
-      if (placeholder(value) || /^pk_(?:live|test)_[a-zA-Z0-9]{12,}$/.test(value)) continue;
       find('CRITICAL', 'Possible hardcoded secret', relative, lineAt(text, match.index),
         'Verify, move secrets server-side, and rotate if exposed.');
+    }
+  }
+  // Capture the complete identifier before classifying its components. Match
+  // quoted config keys, static string literals, and simple TS annotations.
+  const literals = /(?<![\w$-])(["']?)([A-Za-z_$][\w$]*(?:-[\w$]+)*)\1(?:[ \t]*:[ \t]*(?:string|String)[ \t]*(?:\|[ \t]*(?:null|undefined)[ \t]*)?)?\s*[:=]\s*(["'\x60])((?:\\[^\r\n]|(?!\3)[^\\\r\n])*)\3/g;
+  for (const match of text.matchAll(literals)) {
+    if (match[3] === '\x60' && /\$\{/.test(match[4])) continue;
+    scanLiteral(text, relative, match, match[2], match[4]);
+  }
+  if (envTemplate) {
+    for (const match of text.matchAll(/^[ \t]*(?:export[ \t]+)?([A-Za-z_][\w]*)[ \t]*=[ \t]*([^ \t\r\n"'#\x60][^\r\n#]*?)(?=[ \t]*(?:#|$))/gm)) {
+      scanLiteral(text, relative, match, match[1], match[2].trim());
+    }
+  } else if (/\.(?:ya?ml|ini|toml|conf|config|properties)$/i.test(relative)) {
+    // Simple unquoted config scalars, not YAML mappings, tags or aliases.
+    for (const match of text.matchAll(/^[ \t]*([A-Za-z_$][\w$-]*)[ \t]*[:=][ \t]*([^\s"'#\x60!&*{}\[\],|>][^\s#]*)(?=[ \t]*(?:#|$))/gm)) {
+      if (/^(?:null|true|false|~)$/i.test(match[2])) continue;
+      scanLiteral(text, relative, match, match[1], match[2]);
     }
   }
   // Stripe publishable keys are intentionally public, not secret credentials.
@@ -143,29 +199,31 @@ function scanSecrets(text, relative) {
 }
 
 function scanPublicEnv(text, relative) {
-  for (const match of text.matchAll(/\b(?:NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|PUBLIC_)([A-Z0-9_]+)\b/g)) {
-    const name = match[1];
-    if (!/(?:SECRET|KEY|TOKEN|PASSWORD|SERVICE_ROLE)/.test(name)) continue;
+  for (const match of text.matchAll(/\b(?:NEXT_PUBLIC_|VITE_|EXPO_PUBLIC_|PUBLIC_)([A-Za-z0-9_]+)\b/g)) {
+    const name = normalizedName(match[1]);
+    if (!/(?:SECRET|KEY|TOKEN|PASSWORD|PASSWD|PWD|SERVICE_ROLE)/.test(name)) continue;
     // Common identifiers explicitly designed for public clients.
-    if (/^(?:SUPABASE_ANON_KEY|SUPABASE_PUBLISHABLE_KEY|STRIPE_PUBLISHABLE_KEY|FIREBASE_API_KEY)$/.test(name)) continue;
-    const severity = /(?:SECRET|PASSWORD|PRIVATE_KEY|SERVICE_ROLE|SIGNING_KEY|TOKEN|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY)/.test(name) ? 'CRITICAL' : 'HIGH';
+    if (intentionalPublicName(name)) continue;
+    const severity = /(?:SECRET|PASSWORD|PASSWD|PWD|PRIVATE_KEY|SERVICE_ROLE|SIGNING_KEY|TOKEN|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY)/.test(name) ? 'CRITICAL' : 'HIGH';
     find(severity, 'Potential public environment secret', relative, lineAt(text, match.index),
       'Confirm this is intentionally public or remove the public prefix and keep the value server-side.');
   }
 }
 
 function scanSinks(text, relative) {
-  for (const match of text.matchAll(/\bdangerouslySetInnerHTML\b|\binnerHTML\s*=(?!=|>)/g)) {
+  for (const match of text.matchAll(/\bdangerouslySetInnerHTML\b|\b(?:innerHTML|outerHTML)(?:["']\s*\])?\s*(?:\+=|=(?!=|>))|\binsertAdjacentHTML\s*\(/g)) {
     find('HIGH', 'Unsafe HTML sink', relative, lineAt(text, match.index),
       'Render text safely or verify trusted, sanitized HTML.');
   }
-  for (const match of text.matchAll(/\borigin["']?\s*:\s*["']\*["']|["']?Access-Control-Allow-Origin["']?\s*[:=,]\s*["']?\*|\badd_header\s+Access-Control-Allow-Origin\s+["']?\*/gi)) {
+  for (const match of text.matchAll(/\borigin["']?\s*:\s*["'\x60]\*["'\x60]|["'\x60]?Access-Control-Allow-Origin["'\x60]?\s*[:=,]\s*["'\x60]?\*|\badd_header\s+Access-Control-Allow-Origin\s+["']?\*|["'\x60]Access-Control-Allow-Origin["'\x60]\s*,\s*["']?value["']?\s*:\s*["'\x60]\*["'\x60]|["']?value["']?\s*:\s*["'\x60]\*["'\x60]\s*,\s*["']?key["']?\s*:\s*["'\x60]Access-Control-Allow-Origin["'\x60]/gi)) {
     find('HIGH', 'Wildcard CORS', relative, lineAt(text, match.index),
       'Verify public-only intent or restrict CORS to trusted origins.');
   }
 }
 
 function scanImages(text, relative) {
+  // Preserve offsets while removing HTML comments from the tag scan.
+  text = text.replace(/<!--[\s\S]*?-->/g, comment => comment.replace(/[^\r\n]/g, ' '));
   for (const match of text.matchAll(/<img(?=[\s/>])/gi)) {
     let topLevel = '';
     let quote = '';
@@ -214,7 +272,8 @@ function walk(dir, base = '', inherited = []) {
     }
     if (!entry.isFile() || path.resolve(absolute) === script) continue;
     const env = /^\.env(?:\.|$)/.test(entry.name);
-    if (entry.name === '.env' || entry.name === '.env.local') {
+    const envTemplate = env && /\.(?:example|sample|template|dist)$/i.test(entry.name);
+    if (env && !envTemplate) {
       if (!isIgnored(relative, rules)) {
         find('CRITICAL', 'Unignored environment file', relative, 1,
           'Ignore the file in .gitignore; check whether it is tracked and rotate exposed secrets.');
@@ -227,8 +286,10 @@ function walk(dir, base = '', inherited = []) {
     scanned++;
     // Environment files can legitimately contain secret values. Only check
     // their ignore status and public variable names; never print their values.
+    if (!env || envTemplate) {
+      scanSecrets(content, relative, envTemplate);
+    }
     if (!env) {
-      scanSecrets(content, relative);
       scanSinks(content, relative);
     }
     scanPublicEnv(content, relative);
@@ -259,6 +320,10 @@ function main() {
   if (warnings.length) {
     console.log('\nScan warnings (manual review required):');
     for (const warning of warnings) console.log(`  ${warning}`);
+  }
+  if (suppressions.size) {
+    console.log('\nSuppressed generic hardcoded-secret findings (review reasons in source):');
+    for (const location of suppressions) console.log('  ' + location);
   }
   console.log(`\nTotal findings: ${findings.length}. Static heuristics only; review results and runtime controls manually.`);
   process.exitCode = findings.some(finding => finding.severity === 'CRITICAL') ? 1 : 0;
